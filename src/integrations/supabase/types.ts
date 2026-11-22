@@ -460,15 +460,6 @@ export type Database = {
     }
     Functions: {
       is_pro: { Args: { uid: string }; Returns: boolean }
-      join_battle_room: {
-        Args: { _code: string; _guest_name: string }
-        Returns: {
-          duration_minutes: number
-          host_name: string
-          host_user_id: string
-          id: string
-        }[]
-      }
       weekly_leaderboard: {
         Args: never
         Returns: {
