@@ -403,33 +403,19 @@ function BattleInner() {
       toast.error("Enter a valid room code");
       return;
     }
-    const { data, error } = await (supabase as any)
-      .from("battle_rooms")
-      .select("id, host_name, host_user_id, duration_minutes")
-      .eq("code", code)
-      .maybeSingle();
-    if (error || !data) {
-      toast.error("Room not found. Check the code and try again.");
-      return;
-    }
-    if (data.host_user_id === user.id) {
-      toast.error("You can't join your own room — share the code with a friend.");
-      return;
-    }
     const guestName =
       (user.user_metadata?.display_name as string) ||
       (user.email?.split("@")[0] ?? "Guest");
-    const { error: updErr } = await (supabase as any)
-      .from("battle_rooms")
-      .update({
-        guest_user_id: user.id,
-        guest_name: guestName,
-        guest_progress: 0,
-        status: "active",
-      })
-      .eq("id", data.id);
-    if (updErr) {
-      toast.error("Couldn't join room: " + updErr.message);
+    const { data: rows, error } = await (supabase as any).rpc("join_battle_room", {
+      _code: code,
+      _guest_name: guestName,
+    });
+    const data = Array.isArray(rows) ? rows[0] : rows;
+    if (error || !data) {
+      const msg = error?.message || "";
+      if (msg.includes("own room")) toast.error("You can't join your own room — share the code with a friend.");
+      else if (msg.includes("full")) toast.error("This room already has an opponent.");
+      else toast.error("Room not found. Check the code and try again.");
       return;
     }
     if (data.duration_minutes && [15, 25, 45].includes(data.duration_minutes)) {
