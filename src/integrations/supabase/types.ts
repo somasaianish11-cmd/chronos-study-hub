@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.5"
+    PostgrestVersion: "17.1"
   }
   public: {
     Tables: {
@@ -29,6 +29,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           code: string
           created_at?: string
@@ -74,6 +75,7 @@ export type Database = {
           subject_id: string | null
           winner_id: string | null
         }
+        ComputedFields: never
         Insert: {
           challenger_id: string
           challenger_minutes?: number
@@ -121,6 +123,7 @@ export type Database = {
           subject_id: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           exam_date: string
@@ -157,6 +160,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           description?: string | null
@@ -199,6 +203,7 @@ export type Database = {
           repetitions: number
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           back: string
           created_at?: string
@@ -246,6 +251,7 @@ export type Database = {
           title: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           completed?: boolean
           created_at?: string
@@ -283,6 +289,7 @@ export type Database = {
           email: string | null
           id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           display_name?: string
@@ -306,6 +313,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           current_streak?: number
           last_study_date?: string | null
@@ -333,6 +341,7 @@ export type Database = {
           subject_id: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string
           duration_minutes: number
@@ -367,6 +376,7 @@ export type Database = {
           name: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           color?: string
           created_at?: string
@@ -394,6 +404,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           billing_period?: string | null
           current_period_end?: string | null
@@ -426,6 +437,7 @@ export type Database = {
           subject_id: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           day_of_week: number
@@ -460,8 +472,17 @@ export type Database = {
     }
     Functions: {
       is_pro: { Args: { uid: string }; Returns: boolean }
+      join_battle_room: {
+        Args: { _code: string; _guest_name: string }
+        Returns: {
+          duration_minutes: number
+          host_name: string
+          host_user_id: string
+          id: string
+        }[]
+      }
       weekly_leaderboard: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           display_name: string
           joined_at: string
