@@ -48,6 +48,7 @@ function BattleInner() {
   const [opponent, setOpponent] = useState<string>("Focus Bot");
   const [roomId, setRoomId] = useState<string | null>(null);
   const [isHost, setIsHost] = useState(false);
+  const [joinedGuestName, setJoinedGuestName] = useState<string | null>(null);
 
   // Arena
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -89,7 +90,11 @@ function BattleInner() {
       const next = Math.min(1, Math.max(0, raw / 100));
       console.log(`[Battle][${source}] row:`, row, "amHost:", amHost, "-> opponentProgress:", next);
       if (amHost) {
-        if (row.guest_name) setOpponent(row.guest_name);
+        const guestName = row.guest_user_id
+          ? row.guest_name || "Your opponent"
+          : null;
+        setJoinedGuestName(guestName);
+        setOpponent(guestName || "Waiting for opponent…");
       } else {
         if (row.host_name) setOpponent(row.host_name);
       }
@@ -345,6 +350,9 @@ function BattleInner() {
     } else if (!roomId) {
       toast.error("Generate or join a room first");
       return;
+    } else if (isHost && !joinedGuestName) {
+      toast.error("Waiting for a player to join your room");
+      return;
     }
     setPhase("countdown");
   };
@@ -372,6 +380,7 @@ function BattleInner() {
     setRoomCode(code);
     setRoomId(data.id);
     setIsHost(true);
+    setJoinedGuestName(null);
     setOpponent("Waiting for opponent…");
     toast.success(`Room ${code} created — share to invite.`);
   };
@@ -448,6 +457,7 @@ function BattleInner() {
     }
     setRoomId(data.id);
     setIsHost(false);
+    setJoinedGuestName(null);
     setOpponent(data.host_name || `Player ${code.slice(-3)}`);
     toast.success(`Joined ${data.host_name}'s room!`);
     setPhase("countdown");
@@ -472,6 +482,8 @@ function BattleInner() {
         setMode={setMode}
         roomCode={roomCode}
         setRoomCode={setRoomCode}
+        isHost={isHost}
+        joinedGuestName={joinedGuestName}
         generateRoomCode={generateRoomCode}
         copyCode={copyCode}
         joinRoom={joinRoom}
@@ -546,6 +558,8 @@ function Lobby({
   setMode,
   roomCode,
   setRoomCode,
+  isHost,
+  joinedGuestName,
   generateRoomCode,
   copyCode,
   joinRoom,
@@ -557,6 +571,8 @@ function Lobby({
   setMode: (m: Mode) => void;
   roomCode: string;
   setRoomCode: (v: string) => void;
+  isHost: boolean;
+  joinedGuestName: string | null;
   generateRoomCode: () => void;
   copyCode: () => void;
   joinRoom: () => void;
@@ -669,15 +685,24 @@ function Lobby({
                   <Users className="w-4 h-4 mr-1" /> Join Room
                 </Button>
               </div>
-              <p className="text-[10px] text-muted-foreground text-center">
-                Paste a friend's code and hit Join, or Generate one to share.
+              <p aria-live="polite" className="text-[10px] text-muted-foreground text-center">
+                {isHost
+                  ? joinedGuestName
+                    ? `${joinedGuestName} joined. You're ready to start.`
+                    : "Waiting for a player to join…"
+                  : "Paste a friend's code and hit Join, or Generate one to share."}
               </p>
             </div>
           )}
         </Card>
       </div>
 
-      <Button size="lg" className="w-full h-14 text-base shadow-glow" onClick={onStart}>
+      <Button
+        size="lg"
+        className="w-full h-14 text-base shadow-glow"
+        onClick={onStart}
+        disabled={mode === "room" && isHost && !joinedGuestName}
+      >
         <Swords className="w-5 h-5 mr-2" />
         Enter the arena
       </Button>
