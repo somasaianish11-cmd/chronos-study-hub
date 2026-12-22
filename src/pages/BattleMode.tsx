@@ -358,16 +358,23 @@ function BattleInner() {
   };
 
   const generateRoomCode = async () => {
-    if (!user) return;
+    const {
+      data: { user: authUser },
+      error: authError,
+    } = await supabase.auth.getUser();
+    if (authError || !authUser?.id) {
+      toast.error("Your sign-in could not be verified. Please sign in again.");
+      return;
+    }
     const code = Math.random().toString(36).slice(2, 8).toUpperCase();
     const hostName =
-      (user.user_metadata?.display_name as string) ||
-      (user.email?.split("@")[0] ?? "Host");
+      (authUser.user_metadata?.display_name as string) ||
+      (authUser.email?.split("@")[0] ?? "Host");
     const { data, error } = await (supabase as any)
       .from("battle_rooms")
       .insert({
         code,
-        host_user_id: user.id,
+        host_user_id: authUser.id,
         host_name: hostName,
         duration_minutes: duration,
       })
@@ -406,7 +413,15 @@ function BattleInner() {
   };
 
   const joinRoom = async () => {
-    if (!user) return;
+    const {
+      data: { user: authUser },
+      error: authError,
+    } = await supabase.auth.getUser();
+    const currentUserId = typeof authUser?.id === "string" ? authUser.id.trim() : "";
+    if (authError || !currentUserId) {
+      toast.error("Your sign-in could not be verified. Please sign in again.");
+      return;
+    }
     const code = roomCode.trim().toUpperCase();
     if (code.length < 4) {
       toast.error("Enter a valid room code");
@@ -421,17 +436,22 @@ function BattleInner() {
       toast.error("Room not found. Check the code and try again.");
       return;
     }
-    if (data.host_user_id === user.id) {
+    const roomHostId = typeof data.host_user_id === "string" ? data.host_user_id.trim() : "";
+    if (!roomHostId) {
+      toast.error("Couldn't verify who created this room. Please try again.");
+      return;
+    }
+    if (roomHostId === currentUserId) {
       toast.error("You can't join your own room — share the code with a friend.");
       return;
     }
     const guestName =
-      (user.user_metadata?.display_name as string) ||
-      (user.email?.split("@")[0] ?? "Guest");
+      (authUser?.user_metadata?.display_name as string) ||
+      (authUser?.email?.split("@")[0] ?? "Guest");
     const { error: updErr } = await (supabase as any)
       .from("battle_rooms")
       .update({
-        guest_user_id: user.id,
+        guest_user_id: currentUserId,
         guest_name: guestName,
         guest_progress: 0,
         status: "active",

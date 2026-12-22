@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mockState = vi.hoisted(() => ({
   room: null as any,
   realtime: null as ((payload: { new: any }) => void) | null,
+  authUserId: "host-user" as string | null,
 }));
 
 vi.mock("@/contexts/AuthContext", () => ({
@@ -32,7 +33,10 @@ vi.mock("@/integrations/supabase/client", () => {
         return query;
       },
       single: async () => ({ data: { id: "room-1" }, error: null }),
-      update: () => query,
+      update: (patch: any) => {
+        if (mockState.room) mockState.room = { ...mockState.room, ...patch };
+        return query;
+      },
       then: (resolve: any, reject?: any) =>
         Promise.resolve({ data: [], error: null }).then(resolve, reject),
     };
@@ -49,6 +53,16 @@ vi.mock("@/integrations/supabase/client", () => {
 
   return {
     supabase: {
+      auth: {
+        getUser: async () => ({
+          data: {
+            user: mockState.authUserId
+              ? { id: mockState.authUserId, email: `${mockState.authUserId}@example.com`, user_metadata: {} }
+              : null,
+          },
+          error: null,
+        }),
+      },
       from: () => makeQuery(),
       channel: () => channel,
       removeChannel: () => {},
@@ -64,6 +78,7 @@ vi.mock("react-router-dom", () => ({
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import BattleMode from "./BattleMode";
+import { toast } from "sonner";
 
 async function createHostRoom() {
   render(<BattleMode />);
@@ -76,9 +91,45 @@ async function createHostRoom() {
 beforeEach(() => {
   mockState.room = null;
   mockState.realtime = null;
+  mockState.authUserId = "host-user";
+  vi.mocked(toast.error).mockClear();
 });
 
 describe("Battle Mode host lobby", () => {
+  it("stores the verified Supabase user ID as the room host", async () => {
+    await createHostRoom();
+    expect(mockState.room.host_user_id).toBe("host-user");
+  });
+
+  it("does not mistake a different signed-in account for the room host", async () => {
+    await createHostRoom();
+    mockState.authUserId = "guest-user";
+    fireEvent.change(screen.getByPlaceholderText("ENTER OR GENERATE CODE"), {
+      target: { value: mockState.room.code },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Join Room/ }));
+
+    expect(await screen.findByText("Battle starts in")).toBeInTheDocument();
+    expect(mockState.room.guest_user_id).toBe("guest-user");
+  });
+
+  it("does not compare missing auth state as if it were the room host", async () => {
+    await createHostRoom();
+    mockState.authUserId = null;
+    fireEvent.change(screen.getByPlaceholderText("ENTER OR GENERATE CODE"), {
+      target: { value: mockState.room.code },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Join Room/ }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Your sign-in could not be verified. Please sign in again."),
+    );
+    expect(toast.error).not.toHaveBeenCalledWith(
+      "You can't join your own room — share the code with a friend.",
+    );
+    expect(mockState.room.guest_user_id).toBeNull();
+  });
+
   it("shows a joined guest immediately from the Realtime update", async () => {
     await createHostRoom();
     await waitFor(() => expect(mockState.realtime).toBeTypeOf("function"));
