@@ -88,6 +88,19 @@ async function createHostRoom() {
   expect(screen.getByRole("button", { name: "Enter the arena" })).toBeDisabled();
 }
 
+async function enterHostArena() {
+  await createHostRoom();
+  mockState.room = {
+    ...mockState.room,
+    guest_user_id: "guest-user",
+    guest_name: "Mira",
+  };
+  act(() => mockState.realtime?.({ new: mockState.room }));
+  await screen.findByText("Mira joined. You're ready to start.");
+  fireEvent.click(screen.getByRole("button", { name: "Enter the arena" }));
+  await screen.findByRole("button", { name: "Surrender" }, { timeout: 5000 });
+}
+
 beforeEach(() => {
   mockState.room = null;
   mockState.realtime = null;
@@ -158,5 +171,47 @@ describe("Battle Mode host lobby", () => {
       { timeout: 3500 },
     );
     expect(screen.getByText("Kai joined. You're ready to start.")).toBeInTheDocument();
+  });
+});
+
+describe("Battle Mode surrender", () => {
+  it("finishes the room and records the opponent as winner when the host surrenders", async () => {
+    await enterHostArena();
+    fireEvent.click(screen.getByRole("button", { name: "Surrender" }));
+
+    expect(await screen.findByText("Mira won by surrender")).toBeInTheDocument();
+    expect(screen.getByText("Match ended by surrender")).toBeInTheDocument();
+    await waitFor(() => expect(mockState.room.status).toBe("finished"));
+    expect(mockState.room.winner_id).toBe("guest-user");
+  });
+
+  it("shows the opponent's surrender result from a Realtime update", async () => {
+    await enterHostArena();
+    mockState.room = {
+      ...mockState.room,
+      status: "finished",
+      winner_id: "host-user",
+      host_progress: 42,
+      guest_progress: 37,
+    };
+    act(() => mockState.realtime?.({ new: mockState.room }));
+
+    expect(await screen.findByText("You won by surrender")).toBeInTheDocument();
+    expect(screen.getByText("Match ended by surrender")).toBeInTheDocument();
+  });
+
+  it("shows the opponent's surrender result from the polling fallback", async () => {
+    await enterHostArena();
+    mockState.room = {
+      ...mockState.room,
+      status: "finished",
+      winner_id: undefined,
+      host_progress: 42,
+      guest_progress: 37,
+    };
+
+    expect(
+      await screen.findByText("You won by surrender", undefined, { timeout: 3500 }),
+    ).toBeInTheDocument();
   });
 });

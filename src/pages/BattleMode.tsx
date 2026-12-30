@@ -49,6 +49,7 @@ function BattleInner() {
   const [roomId, setRoomId] = useState<string | null>(null);
   const [isHost, setIsHost] = useState(false);
   const [joinedGuestName, setJoinedGuestName] = useState<string | null>(null);
+  const [surrenderWinner, setSurrenderWinner] = useState<string | null>(null);
 
   // Arena
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -58,6 +59,8 @@ function BattleInner() {
   const [xp, setXp] = useState(0);
   const [countdown, setCountdown] = useState(3);
   const quitRef = useRef(false);
+  const surrenderedRef = useRef(false);
+  const opponentIdRef = useRef<string | null>(null);
   const lastPushRef = useRef(0);
 
   // Keep latest values available to intervals without re-subscribing
@@ -69,6 +72,16 @@ function BattleInner() {
   secondsLeftRef.current = secondsLeft;
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
+
+  const showSurrenderResult = (result: "win" | "loss", winnerName: string) => {
+    quitRef.current = true;
+    setOutcome(result);
+    setXp(0);
+    setSecondsLeft(0);
+    setTrash(null);
+    setSurrenderWinner(winnerName);
+    setPhase("result");
+  };
 
   // Live sync of the current battle_rooms row (realtime + polling fallback)
   useEffect(() => {
@@ -85,6 +98,7 @@ function BattleInner() {
         isHostRef.current = amHost;
         setIsHost(amHost);
       }
+      opponentIdRef.current = (amHost ? row.guest_user_id : row.host_user_id) || null;
       // DB stores integer percentages 0..100 -> convert to 0..1
       const raw = Number(amHost ? row.guest_progress : row.host_progress) || 0;
       const next = Math.min(1, Math.max(0, raw / 100));
@@ -102,6 +116,26 @@ function BattleInner() {
         if (prev !== next) console.log(`[Battle][${source}] state update ${prev} -> ${next}`);
         return next;
       });
+
+      const battleIsActive =
+        phaseRef.current === "arena" ||
+        phaseRef.current === "waiting" ||
+        phaseRef.current === "countdown";
+      if (row.status === "finished" && battleIsActive) {
+        const winnerId = typeof row.winner_id === "string" ? row.winner_id : "";
+        const bothFinished = Number(row.host_progress) >= 100 && Number(row.guest_progress) >= 100;
+        // A finished room with an incomplete timer is a surrender. The winner_id
+        // is used when available; polling can still infer it from the local role.
+        if (winnerId || !bothFinished) {
+          const iWon = winnerId ? winnerId === myId : !surrenderedRef.current;
+          const opponentName = amHost ? row.guest_name : row.host_name;
+          showSurrenderResult(
+            iWon ? "win" : "loss",
+            iWon ? "You" : opponentName || "Your opponent",
+          );
+          return;
+        }
+      }
     };
 
     const fetchRow = async () => {
@@ -301,6 +335,7 @@ function BattleInner() {
 
   const finish = async (result: Outcome) => {
     if (quitRef.current) return;
+    setSurrenderWinner(null);
     setOutcome(result);
     setPhase("result");
     const earned = result === "win" ? duration * 10 : Math.floor(duration * 3);
@@ -354,6 +389,8 @@ function BattleInner() {
       toast.error("Waiting for a player to join your room");
       return;
     }
+    surrenderedRef.current = false;
+    setSurrenderWinner(null);
     setPhase("countdown");
   };
 
@@ -398,7 +435,49 @@ function BattleInner() {
     toast.success("Room code copied");
   };
 
-  const surrender = () => {
+  const surrender = async () => {
+    if (mode === "room" && roomId) {
+      if (surrenderedRef.current) return;
+      surrenderedRef.current = true;
+      quitRef.current = true;
+      const winnerName = opponent || "Your opponent";
+      showSurrenderResult("loss", winnerName);
+
+      let winnerId = opponentIdRef.current;
+      if (!winnerId) {
+        const { data: room } = await (supabase as any)
+          .from("battle_rooms")
+          .select("host_user_id, guest_user_id")
+          .eq("id", roomId)
+          .maybeSingle();
+        winnerId = (isHostRef.current ? room?.guest_user_id : room?.host_user_id) || null;
+        opponentIdRef.current = winnerId;
+      }
+
+      const statusPatch = { status: "finished", updated_at: new Date().toISOString() };
+      const patch = winnerId ? { ...statusPatch, winner_id: winnerId } : statusPatch;
+      let { error: surrenderError } = await (supabase as any)
+        .from("battle_rooms")
+        .update(patch)
+        .eq("id", roomId);
+
+      // Older room tables may not have winner_id. Still end the match rather
+      // than leaving the opponent trapped in the arena.
+      if (surrenderError && winnerId) {
+        console.warn("[Battle][surrender] winner_id unavailable; ending without it:", surrenderError.message);
+        const fallback = await (supabase as any)
+          .from("battle_rooms")
+          .update(statusPatch)
+          .eq("id", roomId);
+        surrenderError = fallback.error;
+      }
+      if (surrenderError) {
+        console.error("[Battle][surrender] failed:", surrenderError.message);
+        toast.error("Match ended locally, but couldn't notify your opponent. Please try again.");
+      }
+      return;
+    }
+
     quitRef.current = true;
     setOutcome(null);
     setSecondsLeft(0);
@@ -478,6 +557,8 @@ function BattleInner() {
     setRoomId(data.id);
     setIsHost(false);
     setJoinedGuestName(null);
+    surrenderedRef.current = false;
+    setSurrenderWinner(null);
     setOpponent(data.host_name || `Player ${code.slice(-3)}`);
     toast.success(`Joined ${data.host_name}'s room!`);
     setPhase("countdown");
@@ -485,6 +566,8 @@ function BattleInner() {
 
   const resetToLobby = () => {
     quitRef.current = true;
+    surrenderedRef.current = false;
+    setSurrenderWinner(null);
     setOutcome(null);
     setSecondsLeft(0);
     setOpponentProgress(0);
@@ -562,6 +645,7 @@ function BattleInner() {
       outcome={outcome!}
       xp={xp}
       duration={duration}
+      surrenderWinner={surrenderWinner}
       opponent={opponent}
       onPlayAgain={resetToLobby}
       onLeaderboard={() => navigate("/leaderboard")}
@@ -893,6 +977,7 @@ function ResultScreen({
   outcome,
   xp,
   duration,
+  surrenderWinner,
   opponent,
   onPlayAgain,
   onLeaderboard,
@@ -900,12 +985,14 @@ function ResultScreen({
   outcome: Outcome;
   xp: number;
   duration: number;
+  surrenderWinner: string | null;
   opponent: string;
   onPlayAgain: () => void;
   onLeaderboard: () => void;
 }) {
   const win = outcome === "win" || outcome === "tie";
   const tie = outcome === "tie";
+  const surrendered = Boolean(surrenderWinner);
   return (
     <div className="max-w-xl mx-auto">
       <Card className="relative p-10 text-center bg-gradient-card border-border overflow-hidden">
@@ -926,15 +1013,23 @@ function ResultScreen({
             )}
           </div>
           <div className="text-xs uppercase tracking-[0.3em] text-muted-foreground mb-2">
-            {tie ? "Tie — both finished" : win ? "Victory" : "Defeat"}
+            {surrendered ? "Match ended by surrender" : tie ? "Tie — both finished" : win ? "Victory" : "Defeat"}
           </div>
           <h2 className="text-4xl font-bold mb-2">
-            {tie ? `You and ${opponent} both made it` : win ? "You out-focused them" : `${opponent} took this one`}
+            {surrendered
+              ? `${surrenderWinner} won by surrender`
+              : tie
+                ? `You and ${opponent} both made it`
+                : win
+                  ? "You out-focused them"
+                  : `${opponent} took this one`}
           </h2>
           <p className="text-muted-foreground mb-8">
-            {win
-              ? `+${duration} minutes added to your weekly leaderboard total.`
-              : "Shake it off — your next round is one click away."}
+            {surrendered
+              ? "The match ended early by surrender. No focus minutes were logged."
+              : win
+                ? `+${duration} minutes added to your weekly leaderboard total.`
+                : "Shake it off — your next round is one click away."}
           </p>
 
           <div className="grid grid-cols-2 gap-3 mb-8">
@@ -949,7 +1044,7 @@ function ResultScreen({
             </div>
             <div className="rounded-xl bg-secondary/50 p-4">
               <div className="text-3xl font-bold tabular-nums">
-                {win ? duration : 0}m
+                {surrendered ? 0 : win ? duration : 0}m
               </div>
               <div className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">
                 Logged to leaderboard
