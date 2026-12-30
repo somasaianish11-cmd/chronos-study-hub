@@ -105,3 +105,33 @@ describe("Dashboard timetable dismissal", () => {
     expect(screen.queryByText("All done for today 🎉")).toBeNull();
   });
 });
+
+
+describe("Dashboard homework alert", () => {
+  it("shows only incomplete assignments due today or later", async () => {
+    const dateKey = (date: Date) =>
+      `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+
+    state.tables.timetable_slots = [];
+    state.tables.homework = [
+      { id: "overdue", title: "Overdue assignment", due_date: dateKey(yesterday), completed: false },
+      { id: "today", title: "Today assignment", due_date: dateKey(today), completed: false },
+      { id: "future", title: "Future assignment", due_date: dateKey(tomorrow), completed: false },
+      { id: "completed", title: "Completed assignment", due_date: dateKey(tomorrow), completed: true },
+    ];
+
+    render(<Dashboard />);
+
+    await screen.findByText("Today assignment");
+
+    expect(screen.getByRole("heading", { name: "Upcoming homework" })).toBeInTheDocument();
+    expect(screen.getByText("Future assignment")).toBeInTheDocument();
+    expect(screen.queryByText("Overdue assignment")).toBeNull();
+    expect(screen.queryByText("Completed assignment")).toBeNull();
+  });
+});

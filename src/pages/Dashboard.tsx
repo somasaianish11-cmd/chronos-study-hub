@@ -7,6 +7,7 @@ import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { format, startOfWeek, endOfWeek } from "date-fns";
 import StreakRecoveryBadge from "@/components/StreakRecoveryBadge";
+import { isUpcomingHomework } from "@/lib/homework";
 
 // Today-only dismissal for the dashboard timetable widget.
 // Keyed by the local calendar day, so a new day automatically starts clean.
@@ -38,7 +39,7 @@ const writeDismissed = (ids: string[]) => {
 export default function Dashboard() {
   const { user } = useAuth();
   const [streak, setStreak] = useState(0);
-  const [todayHw, setTodayHw] = useState<any[]>([]);
+  const [upcomingHw, setUpcomingHw] = useState<any[]>([]);
   const [todaySlots, setTodaySlots] = useState<any[]>([]);
   const [weekMinutes, setWeekMinutes] = useState(0);
   const [leaders, setLeaders] = useState<any[]>([]);
@@ -49,19 +50,19 @@ export default function Dashboard() {
   useEffect(() => {
     if (!user) return;
     const load = async () => {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDayKey();
       const dow = new Date().getDay();
 
       const [{ data: s }, { data: hw }, { data: slots }, { data: sessions }, { data: exam }] = await Promise.all([
         (supabase as any).from("user_streaks").select("*").eq("user_id", user.id).maybeSingle(),
-        supabase.from("homework").select("*, subjects(name, color)").eq("user_id", user.id).eq("due_date", today).eq("completed", false),
+        supabase.from("homework").select("*, subjects(name, color)").eq("user_id", user.id).gte("due_date", today).eq("completed", false).order("due_date"),
         supabase.from("timetable_slots").select("*, subjects(name, color)").eq("user_id", user.id).eq("day_of_week", dow).order("start_time"),
         supabase.from("study_sessions").select("duration_minutes, completed_at").eq("user_id", user.id).gte("completed_at", startOfWeek(new Date(), { weekStartsOn: 1 }).toISOString()).lte("completed_at", endOfWeek(new Date(), { weekStartsOn: 1 }).toISOString()),
         supabase.from("exams").select("*, subjects(name)").eq("user_id", user.id).gte("exam_date", today).order("exam_date").limit(1).maybeSingle(),
       ]);
 
       setStreak(Number((s as any)?.current_streak) || 0);
-      setTodayHw(hw || []);
+      setUpcomingHw((hw || []).filter((h: any) => isUpcomingHomework(h, today)));
       setTodaySlots(slots || []);
       // Re-read each load so the list clears itself when the local day rolls over.
       setDismissed(readDismissed());
@@ -130,7 +131,7 @@ export default function Dashboard() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard icon={Flame} label="Current streak" value={`${streak} ${streak === 1 ? "day" : "days"}`} accent="accent" />
         <StatCard icon={TimerIcon} label="This week" value={`${Math.floor(weekMinutes / 60)}h ${weekMinutes % 60}m`} />
-        <StatCard icon={BookOpen} label="Due today" value={`${todayHw.length}`} />
+        <StatCard icon={BookOpen} label="Upcoming" value={`${upcomingHw.length}`} />
         <StatCard icon={GraduationCap} label="Next exam" value={nextExam ? `${daysUntilExam}d` : "—"} sub={nextExam?.name} />
       </div>
 
@@ -225,17 +226,17 @@ export default function Dashboard() {
 
       <Card className="p-5 bg-gradient-card border-border">
         <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2"><BookOpen className="w-4 h-4 text-primary" /><h2 className="font-semibold">Due today</h2></div>
+          <div className="flex items-center gap-2"><BookOpen className="w-4 h-4 text-primary" /><h2 className="font-semibold">Upcoming homework</h2></div>
           <Link to="/homework"><Button variant="ghost" size="sm">All</Button></Link>
         </div>
-        {todayHw.length === 0 ? <p className="text-sm text-muted-foreground py-6 text-center">All clear for today 🎉</p> : (
+        {upcomingHw.length === 0 ? <p className="text-sm text-muted-foreground py-6 text-center">No upcoming homework 🎉</p> : (
           <div className="space-y-2">
-            {todayHw.map(h => (
+            {upcomingHw.map(h => (
               <div key={h.id} className="flex items-center gap-3 p-3 rounded-lg bg-secondary/40">
                 <div className="w-1 h-8 rounded-full" style={{ background: h.subjects?.color || "#7c6ff7" }} />
                 <div className="flex-1">
                   <div className="text-sm font-medium">{h.title}</div>
-                  <div className="text-xs text-muted-foreground">{h.subjects?.name || "—"}</div>
+                  <div className="text-xs text-muted-foreground">{h.subjects?.name || "—"} · due {format(new Date(h.due_date + "T00:00:00"), "MMM d")}</div>
                 </div>
               </div>
             ))}

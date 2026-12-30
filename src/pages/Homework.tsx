@@ -13,6 +13,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import UpgradeModal from "@/components/UpgradeModal";
+import { isHomeworkPastDue, localDateKey } from "@/lib/homework";
 
 const FREE_LIMIT = 5;
 
@@ -22,7 +23,7 @@ export default function Homework() {
   const [subjects, setSubjects] = useState<any[]>([]);
   const [show, setShow] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
-  const [form, setForm] = useState({ title: "", description: "", subject_id: "", due_date: format(new Date(), "yyyy-MM-dd") });
+  const [form, setForm] = useState({ title: "", description: "", subject_id: "", due_date: localDateKey() });
 
   const load = async () => {
     if (!user) return;
@@ -34,8 +35,9 @@ export default function Homework() {
   };
   useEffect(() => { load(); }, [user]);
 
-  const active = items.filter(i => !i.completed);
-  const sorted = [...items].sort((a, b) => {
+  const active = items.filter(i => !i.completed && !isHomeworkPastDue(i.due_date));
+  const visibleItems = items.filter(i => !isHomeworkPastDue(i.due_date));
+  const sorted = [...visibleItems].sort((a, b) => {
     if (a.completed !== b.completed) return a.completed ? 1 : -1;
     return new Date(a.due_date + "T00:00:00").getTime() - new Date(b.due_date + "T00:00:00").getTime();
   });
@@ -45,7 +47,7 @@ export default function Homework() {
     if (!isPro && active.length >= FREE_LIMIT) { setShowUpgrade(true); return; }
     const { error } = await supabase.from("homework").insert({ ...form, user_id: user.id, subject_id: form.subject_id || null });
     if (error) return toast.error(error.message);
-    setForm({ title: "", description: "", subject_id: "", due_date: format(new Date(), "yyyy-MM-dd") });
+    setForm({ title: "", description: "", subject_id: "", due_date: localDateKey() });
     setShow(false); load();
   };
 
@@ -86,7 +88,7 @@ export default function Homework() {
       </div>
 
       <Card className="p-5 bg-gradient-card border-border">
-        {items.length === 0 ? <p className="text-sm text-muted-foreground py-8 text-center">No homework yet.</p> : (
+        {sorted.length === 0 ? <p className="text-sm text-muted-foreground py-8 text-center">No homework yet.</p> : (
           <div className="space-y-2">
             {sorted.map(h => (
               <div key={h.id} className={`flex items-start gap-3 p-3 rounded-lg bg-secondary/40 ${h.completed ? "opacity-50" : ""}`}>
