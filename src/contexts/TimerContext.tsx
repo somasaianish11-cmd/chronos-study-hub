@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, ReactNode, useC
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
-import { applySessionStreak } from "@/lib/streaks";
+import { applySessionStreak, localDay } from "@/lib/streaks";
 
 const STORAGE_KEY = "chronos.timer.v1";
 
@@ -60,7 +60,7 @@ const computeSecondsLeft = (p: Persisted): number => {
 };
 
 export function TimerProvider({ children }: { children: ReactNode }) {
-  const { user, refreshProfile } = useAuth();
+  const { user, isPro, refreshProfile } = useAuth();
   const [state, setState] = useState<Persisted>(() => loadPersisted());
   const [secondsLeft, setSecondsLeft] = useState<number>(() => computeSecondsLeft(loadPersisted()));
   const intRef = useRef<number | null>(null);
@@ -88,7 +88,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
         }
 
         // Local calendar day (YYYY-MM-DD) in the learner's own timezone.
-        const localDate = new Date().toLocaleDateString("en-CA");
+        const localDate = localDay();
 
         const { data, error } = await supabase
           .from("study_sessions")
@@ -104,7 +104,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
         // Always update the streak when a session completes — even if the
         // session row failed to save — so the streak handler never gets skipped.
         try {
-          await applySessionStreak(user.id);
+          await applySessionStreak(user.id, isPro);
         } catch (e) {
           console.warn("[Streak] handler threw:", e);
         }
@@ -124,7 +124,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     } finally {
       completingRef.current = false;
     }
-  }, [user, refreshProfile]);
+  }, [user, isPro, refreshProfile]);
 
   // tick loop — derives secondsLeft from endsAt so it survives navigation
   useEffect(() => {

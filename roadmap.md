@@ -9,3 +9,9 @@
 - [x] Run final checks: 8 focused tests, production build, and type check passed.
 - [x] Verify both pages in the browser using isolated sample responses: local-date cutoff, upcoming alert, active count, empty states, and manual-only deletion passed. No live rows were changed.
 - [x] Confirm implementation was saved in commit `bad7344` (Filtered homework by due date).
+# Weekly streak and recovery
+- [ ] Replace missed-day increments with automatic, capped freezes and local-day counting.
+- [ ] Connect activity completion and streak displays to the shared rule, without schema changes.
+- [ ] Test Free/Pro caps, local-day duplicates, weekly boundaries, concurrency, and UI states.
+- [ ] Verify in the browser and commit.
+- [ ] Confirm calendar week versus rolling seven days (awaiting user choice; Monday reset used provisionally).

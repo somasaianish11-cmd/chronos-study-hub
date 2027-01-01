@@ -20,6 +20,7 @@ export type UserStreak = StreakWrite & {
   streak_freezes_available?: number;
   last_recovery_used_at?: string | null;
   updated_at?: string | null;
+  remainingWeeklyRecoveries?: number;
 };
 
 const WRITE_KEYS: (keyof StreakWrite)[] = [
@@ -30,7 +31,8 @@ const WRITE_KEYS: (keyof StreakWrite)[] = [
 ];
 
 /** Local calendar day as YYYY-MM-DD. */
-export const localDay = (d: Date = new Date()) => d.toLocaleDateString("en-CA");
+export const localDay = (d: Date = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 const isDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const toInt = (v: unknown) => {
@@ -103,52 +105,104 @@ export async function fetchUserStreak(userId: string): Promise<UserStreak | null
     .eq("user_id", userId)
     .maybeSingle();
   if (error) {
-    console.warn("[Streak] fetch failed:", error.message);
-    return null;
+    throw new Error(error.message || "Could not load streak");
   }
   return data ? normalizeStreak(data, userId) : null;
 }
 
-/**
- * Post-session streak updater — single client-side writer for user_streaks.
- * If last_active_day is not today, increments current_streak by 1 and sets
- * last_active_day to today (local YYYY-MM-DD). The payload is sanitized down to
- * the four real columns before saving so no unknown key reaches Supabase.
+/** Calendar arithmetic uses date-only keys, not elapsed hours (DST-safe). */
+export const addLocalDays = (day: string, days: number) => {
+  const date = new Date(day + "T12:00:00");
+  date.setDate(date.getDate() + days);
+  return localDay(date);
+};
+
+export const recoveryWeek = (day: string) => {
+  const weekday = new Date(day + "T12:00:00").getDay();
+  return addLocalDays(day, -((weekday + 6) % 7));
+};
+
+export const weeklyRecoveryLimit = (isPro: boolean) => isPro ? 4 : 1;
+
+export function remainingWeeklyRecoveries(row: StreakWrite, isPro: boolean, today = localDay()) {
+  const cap = weeklyRecoveryLimit(isPro);
+  return !row.last_active_day || recoveryWeek(row.last_active_day) < recoveryWeek(today)
+    ? cap : Math.min(cap, row.freeze_count);
+}
+
+/** last_active_day is the last covered day: completion OR automatic freeze.
+ * Process only fully missed days (never today). A freeze never adds a streak day.
  */
-export async function applySessionStreak(userId: string): Promise<void> {
-  console.log('[Streak] Attempting update for user:', userId);
-  const today = localDay();
-  const existing = await fetchUserStreak(userId);
-
-  if (existing?.last_active_day === today) return; // already counted today
-
-  let base = existing?.current_streak ?? 0;
-  let freezes = existing?.freeze_count ?? 1;
-  const missed = missedDays(existing?.last_active_day ?? null, today);
-
-  if (missed > 0) {
-    if (freezes > 0) {
-      // Auto-consume available freezes to bridge as much of the gap as possible.
-      const used = Math.min(freezes, missed);
-      base += used;
-      freezes -= used;
-    } else {
-      // No freezes left: streak is broken, start fresh at Day 1.
-      base = 0;
+export function calculateStreak(
+  existing: StreakWrite | null, userId: string, isPro: boolean,
+  today = localDay(), completed = false,
+): StreakWrite {
+  const cap = weeklyRecoveryLimit(isPro);
+  const row: StreakWrite = existing ? { ...sanitizeStreakPayload(existing) } as StreakWrite : {
+    user_id: userId, current_streak: 0, last_active_day: null, freeze_count: cap,
+  };
+  if (row.last_active_day && row.last_active_day >= today) return row;
+  let previous = row.last_active_day;
+  let remaining = Math.min(cap, row.freeze_count);
+  let streak = row.current_streak;
+  if (previous) {
+    const yesterday = addLocalDays(today, -1);
+    for (let day = addLocalDays(previous, 1); day <= yesterday; day = addLocalDays(day, 1)) {
+      if (recoveryWeek(day) !== recoveryWeek(previous)) remaining = cap;
+      if (streak > 0) {
+        if (remaining > 0) remaining -= 1;
+        else streak = 0;
+      }
+      previous = day;
+      // Once broken, subsequent missed days cannot consume freezes or revive it.
+      if (streak === 0) {
+        if (recoveryWeek(previous) !== recoveryWeek(yesterday)) remaining = cap;
+        previous = yesterday;
+        break;
+      }
     }
   }
-
-  const payload = sanitizeStreakPayload({
-    user_id: userId,
-    current_streak: base + 1,
-    last_active_day: today,
-    freeze_count: freezes,
-  });
-
-  const { error } = await (supabase as any)
-    .from(STREAK_TABLE)
-    .upsert(payload, { onConflict: "user_id" });
-  if (error) {
-    console.warn("[Streak] update failed:", error.message);
+  if (completed) {
+    if (!previous || recoveryWeek(previous) !== recoveryWeek(today)) remaining = cap;
+    streak += 1;
+    previous = today;
   }
+  return { user_id: userId, current_streak: streak, last_active_day: previous, freeze_count: remaining };
+}
+
+/** Compare-and-set prevents two tabs/devices from counting or freezing twice.
+ * Only the existing four writable columns are sent; no RPC/schema changes.
+ */
+export async function syncUserStreak(userId: string, isPro = false, completed = false): Promise<UserStreak> {
+  const today = localDay();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const existing = await fetchUserStreak(userId);
+    const next = calculateStreak(existing, userId, isPro, today, completed);
+    const withRemaining = (row: UserStreak) => ({ ...row, remainingWeeklyRecoveries: remainingWeeklyRecoveries(row, isPro, today) });
+    if (existing && ["current_streak", "last_active_day", "freeze_count"].every(key => existing[key] === next[key])) {
+      return withRemaining(existing);
+    }
+    let query: any;
+    if (existing) {
+      query = (supabase as any).from(STREAK_TABLE).update(sanitizeStreakPayload(next))
+        .eq("user_id", userId).eq("current_streak", existing.current_streak).eq("freeze_count", existing.freeze_count);
+      query = existing.last_active_day === null ? query.is("last_active_day", null) : query.eq("last_active_day", existing.last_active_day);
+    } else {
+      query = (supabase as any).from(STREAK_TABLE).insert(sanitizeStreakPayload(next));
+    }
+    const { data, error } = await query.select("*").maybeSingle();
+    if (error) {
+      if (!existing && error.code === "23505") continue;
+      throw new Error(error.message || "Could not save streak");
+    }
+    if (!data) continue; // Another device won; re-read rather than overwrite it.
+    const result = withRemaining(normalizeStreak(data, userId));
+    window.dispatchEvent(new Event("chronos:streak-updated"));
+    return result;
+  }
+  throw new Error("Streak changed on another device. Please try again.");
+}
+
+export async function applySessionStreak(userId: string, isPro = false): Promise<void> {
+  await syncUserStreak(userId, isPro, true);
 }

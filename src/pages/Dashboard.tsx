@@ -7,6 +7,7 @@ import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { format, startOfWeek, endOfWeek } from "date-fns";
 import StreakRecoveryBadge from "@/components/StreakRecoveryBadge";
+import { syncUserStreak } from "@/lib/streaks";
 import { isUpcomingHomework } from "@/lib/homework";
 
 // Today-only dismissal for the dashboard timetable widget.
@@ -37,7 +38,7 @@ const writeDismissed = (ids: string[]) => {
 };
 
 export default function Dashboard() {
-  const { user } = useAuth();
+  const { user, isPro } = useAuth();
   const [streak, setStreak] = useState(0);
   const [upcomingHw, setUpcomingHw] = useState<any[]>([]);
   const [todaySlots, setTodaySlots] = useState<any[]>([]);
@@ -54,7 +55,7 @@ export default function Dashboard() {
       const dow = new Date().getDay();
 
       const [{ data: s }, { data: hw }, { data: slots }, { data: sessions }, { data: exam }] = await Promise.all([
-        (supabase as any).from("user_streaks").select("*").eq("user_id", user.id).maybeSingle(),
+        syncUserStreak(user.id, isPro).then(data => ({ data })).catch(() => ({ data: null })),
         supabase.from("homework").select("*, subjects(name, color)").eq("user_id", user.id).gte("due_date", today).eq("completed", false).order("due_date"),
         supabase.from("timetable_slots").select("*, subjects(name, color)").eq("user_id", user.id).eq("day_of_week", dow).order("start_time"),
         supabase.from("study_sessions").select("duration_minutes, completed_at").eq("user_id", user.id).gte("completed_at", startOfWeek(new Date(), { weekStartsOn: 1 }).toISOString()).lte("completed_at", endOfWeek(new Date(), { weekStartsOn: 1 }).toISOString()),
@@ -84,21 +85,23 @@ export default function Dashboard() {
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "study_sessions" }, () => load())
       .on("postgres_changes", { event: "*", schema: "public", table: "user_streaks", filter: `user_id=eq.${user.id}` }, () => load())
       .subscribe();
-    // The DB trigger apply_session_streak() is the single source of truth.
-    // On completion we simply re-read it (a few retries cover trigger latency).
+    // Refresh shared local-day streak state after activity completion.
     const onComplete = () => {
       [200, 800, 2000].forEach((ms) => window.setTimeout(() => void load(), ms));
     };
 
     window.addEventListener("chronos:session-complete", onComplete);
+    const onStreakUpdated = () => void load();
+    window.addEventListener("chronos:streak-updated", onStreakUpdated);
     const onVisible = () => { if (document.visibilityState === "visible") load(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       supabase.removeChannel(channel);
       window.removeEventListener("chronos:session-complete", onComplete);
+      window.removeEventListener("chronos:streak-updated", onStreakUpdated);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [user]);
+  }, [user, isPro]);
 
   const daysUntilExam = nextExam ? Math.ceil((new Date(nextExam.exam_date + "T00:00:00").getTime() - new Date(new Date().setHours(0, 0, 0, 0)).getTime()) / 86400000) : 0;
   const maxMin = Math.max(...leaders.map(l => l.minutes), 1);

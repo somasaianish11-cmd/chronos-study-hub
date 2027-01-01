@@ -1,5 +1,5 @@
 # Architecture
-- Claim recoveries through one database RPC that locks the streak row and writes the history in the same transaction, preventing unlogged or duplicate deductions.
+- Reconcile streaks and automatic weekly freezes through syncUserStreak with compare-and-set writes to existing user_streaks columns; this prevents duplicate counting across devices without schema changes.
 - Keep the legacy freeze_count and recovery availability columns synchronized in database setup so existing timer completion and its sanitizer remain unchanged.
 - External-database setup SQL is user-applied; never apply it to the unrelated managed Cloud database.
-- Refill expired empty recovery balances during badge loading with a conditional update matching the observed timestamp and balance, so concurrent loads cannot grant duplicate recoveries.
+- Keep last_active_day as the latest covered local date (completion or freeze) and freeze_count as its calendar-week balance; this tracks weekly resets without adding columns.
